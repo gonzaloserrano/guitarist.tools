@@ -67,7 +67,7 @@ guitarist.tools/
 │   └── tracks-engine/          # Python FastAPI sidecar (stem separation, Beat This!, tab sync, faster-whisper STT)
 │       ├── app/                # FastAPI routers, engines, media/artwork services, SQLite job store
 │       └── tests/              # Pytest suite (FastAPI TestClient with dependency-injected fakes)
-├── scripts/                    # Cross-platform Node helpers (run-tauri.mjs, install-app.mjs, release.mjs)
+├── scripts/                    # Cross-platform Node helpers (run-tauri.mjs, install-app.mjs, release.mjs, changelog.mjs)
 └── public/                     # Static assets, bundled .nam amp captures, cabinet IRs, 48 kHz DI samples, AudioWorklets
 ```
 

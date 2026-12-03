@@ -4,7 +4,7 @@
  *
  * Cuts a synchronized semver release across package.json, src-tauri/tauri.conf.json,
  * and src-tauri/Cargo.toml, runs tests/lint/build + Rust backend tests, tags `vX.Y.Z`,
- * and pushes to GitHub — automatically triggering:
+ * prepends generated release notes to CHANGELOG.md, and pushes to GitHub — automatically triggering:
  *   1. Cross-platform Desktop builds (macOS ARM64 & Intel, Windows x64, Linux x64) + GitHub Release
  *   2. GitHub Pages web app deployment
  *
@@ -18,6 +18,13 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  buildReleaseEntry,
+  changelogHasEntry,
+  parseGitHubRepo,
+  releaseCommitSubject,
+  writeChangelogEntry,
+} from './changelog.mjs';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PKG_PATH = resolve(ROOT_DIR, 'package.json');
@@ -123,13 +130,6 @@ function runCmd(cmd, args, { dryRun = false, capture = false } = {}) {
   });
 }
 
-function parseGitHubRepo(remoteUrl) {
-  const cleaned = remoteUrl.trim();
-  const sshMatch = /github\.com[:/]([^/]+)\/([^/.]+?)(?:\.git)?$/i.exec(cleaned);
-  if (!sshMatch) return null;
-  return { owner: sshMatch[1], repo: sshMatch[2] };
-}
-
 function updateJsonVersion(filePath, nextVersion) {
   const raw = readFileSync(filePath, 'utf8');
   const parsed = JSON.parse(raw);
@@ -217,6 +217,10 @@ function main() {
   if (existingTag === tag) {
     throw new Error(`Git tag "${tag}" already exists. Choose a newer version.`);
   }
+  if (changelogHasEntry(nextVersion)) {
+    throw new Error(`CHANGELOG.md already has an entry for ${nextVersion}. Choose a newer version.`);
+  }
+  const changelogEntry = buildReleaseEntry(nextVersion, repoInfo?.url);
 
   console.log(
     `Cutting release ${currentVersion} -> ${nextVersion} (${tag}) on branch "${branch}"${
@@ -226,19 +230,22 @@ function main() {
 
   if (!opts.skipChecks) runQualityChecks({ dryRun: opts.dryRun });
 
-  console.log(`\n2. Syncing version ${nextVersion} across package.json, tauri.conf.json, and Cargo.toml...`);
+  console.log(`\n2. Syncing version ${nextVersion} across package.json, tauri.conf.json, and Cargo.toml, and adding the CHANGELOG.md entry...`);
   if (opts.dryRun) {
     console.log(`  [dry-run] update package.json -> ${nextVersion}`);
     console.log(`  [dry-run] update src-tauri/tauri.conf.json -> ${nextVersion}`);
     console.log(`  [dry-run] update src-tauri/Cargo.toml -> ${nextVersion}`);
+    console.log('  [dry-run] prepend to CHANGELOG.md:');
   } else {
     updateJsonVersion(PKG_PATH, nextVersion);
     updateJsonVersion(TAURI_CONF_PATH, nextVersion);
     updateCargoTomlVersion(CARGO_TOML_PATH, nextVersion);
+    writeChangelogEntry(changelogEntry);
     if (hasCommand('cargo')) {
       runCmd('cargo', ['check', '--manifest-path', 'src-tauri/Cargo.toml'], { dryRun: false });
     }
   }
+  console.log(changelogEntry.replace(/^/gm, '  | '));
 
   if (opts.localBuild) {
     console.log('\n2b. Building local desktop bundle...');
@@ -246,12 +253,12 @@ function main() {
   }
 
   console.log(`\n3. Committing, tagging ${tag}, and pushing to origin (triggers macOS, Windows, Linux & Pages CI)...`);
-  const filesToStage = ['package.json', 'src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml'];
+  const filesToStage = ['package.json', 'src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml', 'CHANGELOG.md'];
   if (existsSync(resolve(ROOT_DIR, 'src-tauri/Cargo.lock'))) {
     filesToStage.push('src-tauri/Cargo.lock');
   }
   runCmd('git', ['add', ...filesToStage], { dryRun: opts.dryRun });
-  runCmd('git', ['commit', '-m', `chore(release): ${tag}`], { dryRun: opts.dryRun });
+  runCmd('git', ['commit', '-m', releaseCommitSubject(nextVersion)], { dryRun: opts.dryRun });
   runCmd('git', ['tag', '-a', tag, '-m', `Release ${tag}`], { dryRun: opts.dryRun });
   runCmd('git', ['push', 'origin', branch], { dryRun: opts.dryRun });
   runCmd('git', ['push', 'origin', tag], { dryRun: opts.dryRun });

@@ -24,8 +24,12 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.resolve_tag.outputs.tag }}
+      notes: ${{ steps.release_notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history so release notes can fall back to git log when CHANGELOG.md has no entry.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -46,6 +50,24 @@ jobs:
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Resolved release tag: ${TAG}"
+
+      - name: Extract release notes from CHANGELOG.md
+        id: release_notes
+        shell: bash
+        env:
+          TAG: ${{ steps.resolve_tag.outputs.tag }}
+        run: |
+          NOTES=$(node scripts/changelog.mjs notes "$TAG")
+          if [ -z "$NOTES" ]; then
+            NOTES="_No changelog entry found for ${TAG}._"
+          fi
+          DELIM="NOTES_$(openssl rand -hex 8)"
+          {
+            echo "notes<<${DELIM}"
+            echo "$NOTES"
+            echo "${DELIM}"
+          } >> "$GITHUB_OUTPUT"
+          echo "$NOTES"
 
       - name: Install frontend dependencies
         run: npm ci
@@ -159,6 +181,14 @@ jobs:
           releaseName: "Guitarist Tools ${{ needs.verify.outputs.tag }}"
           releaseBody: |
             ## Guitarist Tools ${{ needs.verify.outputs.tag }}
+
+            ## What's Changed
+
+            ${{ needs.verify.outputs.notes }}
+
+            Full history: [CHANGELOG.md](${{ github.server_url }}/${{ github.repository }}/blob/${{ needs.verify.outputs.tag }}/CHANGELOG.md)
+
+            ## Downloads
 
             ### Desktop Installers (Native Rust Low-Latency Audio)
             Includes the full native Rust audio backend (**CoreAudio** on macOS, **WASAPI** on Windows, **ALSA** on Linux) supporting any guitar amp modeler or USB audio interface (Fractal, Line 6 Helix, Neural DSP Quad Cortex, Kemper, Boss Katana, Focusrite Scarlett, Universal Audio, Audient, MOTU, Behringer, etc.), plus local Songs Studio stem separation, synchronized tabs, and offline Tab Builder storage.
